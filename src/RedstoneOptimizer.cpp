@@ -108,6 +108,25 @@ static void startDebugTask() {
 
 static void stopDebugTask() { debugTaskRunning = false; }
 
+static std::atomic<bool> flushTaskRunning{false};
+
+static void startCacheFlushTask() {
+    if (flushTaskRunning.exchange(true)) return;
+
+    ll::coro::keepThis([]() -> ll::coro::CoroTask<> {
+        while (flushTaskRunning.load()) {
+            co_await std::chrono::seconds(30);
+            ll::thread::ServerThreadExecutor::getDefault().execute([] {
+                if (!config.enabled) return;
+                std::unique_lock lock(cacheMapMutex);
+                size_t          n = cacheMap.size();
+                cacheMap.clear();
+                if (n && config.debug) logger().info("Periodic cache flush: {} entries dropped", n);
+            });
+        }
+    }).launch(ll::thread::ServerThreadExecutor::getDefault());
+}
+
 } // namespace redstone_optimizer
 
 // ====================== Hooks ======================
@@ -217,34 +236,49 @@ bool PluginImpl::load() {
 }
 
 bool PluginImpl::enable() {
-    if (!hookInstalled) {
-        hookInstalled = true;
-
-        if (ConsumerComponentEvaluateHook::hook()) {
-            logger().info("Hook installed: ConsumerComponent::$evaluate");
-        } else {
-            logger().error("Failed to hook ConsumerComponent::$evaluate");
-            hookInstalled = false;
-        }
-
-        if (CircuitSceneGraphRemoveHook::hook()) {
-            logger().info("Hook installed: CircuitSceneGraph::remove");
-        } else {
-            logger().error(
-                "Failed to hook CircuitSceneGraph::remove —— 缓存将无法随元件移除而清理，已自动关闭本插件"
-            );
-            // 没有 remove hook，缓存会在元件地址被复用时命中脏数据，宁可不开。
-            ConsumerComponentEvaluateHook::unhook();
-            hookInstalled = false;
-        }
+    if (hookInstalled) {
+        logger().warn("Already enabled");
+        return true;
     }
-    if (hookInstalled && config.debug) startDebugTask();
+
+    // 注意：LeviLamina 的 Hook::hook() 返回 int，**0 才是成功**（见 Hook.h: return ::ll::memory::hookEx(...)）。
+    int evalRc = ConsumerComponentEvaluateHook::hook();
+    if (evalRc == 0) {
+        logger().info("Hook installed: ConsumerComponent::$evaluate");
+    } else {
+        logger().error("Failed to hook ConsumerComponent::$evaluate (code={})", evalRc);
+    }
+
+    int removeRc = CircuitSceneGraphRemoveHook::hook();
+    if (removeRc == 0) {
+        logger().info("Hook installed: CircuitSceneGraph::remove");
+    } else {
+        logger().error("Failed to hook CircuitSceneGraph::remove (code={})", removeRc);
+    }
+
+    if (evalRc != 0) {
+        // 没有求值 hook 这个插件就没有任何意义了
+        if (removeRc == 0) CircuitSceneGraphRemoveHook::unhook();
+        logger().error("Evaluation hook is required, plugin stays disabled");
+        return true;
+    }
+
+    if (removeRc != 0) {
+        // 没有 remove hook 时，缓存 key（元件地址）可能在销毁后被复用。
+        // 用「定期整体清空」兜底，比不管更安全，也比直接停用更有用。
+        logger().warn("Remove hook missing, falling back to periodic cache flush");
+        startCacheFlushTask();
+    }
+
+    hookInstalled = true;
+    if (config.debug) startDebugTask();
     logger().info("Plugin enabled");
     return true;
 }
 
 bool PluginImpl::disable() {
     stopDebugTask();
+    flushTaskRunning = false;
     if (hookInstalled) {
         ConsumerComponentEvaluateHook::unhook();
         CircuitSceneGraphRemoveHook::unhook();

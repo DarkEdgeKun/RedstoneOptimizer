@@ -2,7 +2,7 @@
     "entry": "RedstoneOptimizer.dll",
     "name": "RedstoneOptimizer",
     "type": "native",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Optimizes redstone performance by reordering updates and caching stable components.",
     "platform": "server"
 }
