@@ -27,8 +27,19 @@ jobs:
 
       - run: xmake repo -u
 
-      # 配置并构建（无需 target_type 参数）
-      - run: xmake f -a x64 -m release -p windows -v -y -vD
+      # windows-latest 现在是 VS18(MSVC 14.52) 的 STL，它要求 Clang >= 22，
+      # 而镜像自带的 clang 太旧，所以这里手动装 LLVM 23。
+      - name: Install LLVM 23
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.xz" -OutFile llvm.tar.xz
+          & "C:\Program Files\7-Zip\7z.exe" x llvm.tar.xz -y | Out-Null
+          & "C:\Program Files\7-Zip\7z.exe" x llvm.tar -oC:\LLVM23 -y | Out-Null
+          $bin = (Get-ChildItem C:\LLVM23 -Recurse -Filter clang-cl.exe | Select-Object -First 1).DirectoryName
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append
+          & "$bin\clang-cl.exe" --version
+
+      - run: xmake f -a x64 -m release -p windows --toolchain=clang-cl -v -y -vD
       - run: xmake -v -y -vD
 
       - uses: actions/upload-artifact@v6

@@ -6,7 +6,7 @@ set_version("1.0.0")
 add_repositories("levimc-repo https://github.com/LiteLDev/xmake-repo.git")
 
 -- 固定 LeviLamina 的 target_type 为 "server"
-add_requires("levilamina 1.9.5", {configs = {target_type = "server"}})
+add_requires("levilamina 26.60.5", {configs = {target_type = "server"}})
 add_requires("levibuildscript")
 
 -- 运行时库设置（如果用户未通过命令行指定）

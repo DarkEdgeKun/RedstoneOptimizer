@@ -8,19 +8,24 @@ namespace redstone_optimizer {
 
 struct CacheEntry {
     uint64_t inputHash;
-    int lastOutputStrength;
+    int      lastOutputStrength;
 };
 
 struct Config {
-    int version = 1;
+    // 配置版本。2 = 适配 BDS 26.60 / LeviLamina 26.60.x
+    // （CircuitSceneGraph::removeComponent 已被 remove(pos, component) 取代，
+    //   ChunkPos(BlockPos) 与 ~ChunkCircuitComponentList 已被内联，不再有导出符号）
+    int  version = 2;
     bool enabled = true;
-    bool debug = false;
-    // maxCacheSize 已移除，缓存不再限制大小
+    bool debug   = false;
+
+    // 缓存条数上限。超过上限时整体清空一次（旧版是「只增不减」，长期跑红石服会一直涨）。
+    int maxCacheEntries = 20000;
 };
 
 Config& getConfig();
-bool loadConfig();
-bool saveConfig();
+bool    loadConfig();
+bool    saveConfig();
 
 void clearCache();
 
